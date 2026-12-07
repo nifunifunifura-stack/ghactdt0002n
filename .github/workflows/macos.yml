@@ -20,16 +20,17 @@ jobs:
         id: restore-macos-profile
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/macos-profile.tar.gz
-          key: macos-profile-${{ github.run_id }}
+          path: ${{ runner.temp }}/macos-profile.zip
+          key: macos-profile-zip-v1-${{ github.run_id }}
           restore-keys: |
-            macos-profile-
+            macos-profile-zip-v1-
 
       - name: Restore macOS user data
         run: |
           mkdir -p "$HOME/Library" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads"
-          if [[ -f "$RUNNER_TEMP/macos-profile.tar.gz" ]]; then
-            tar -xzf "$RUNNER_TEMP/macos-profile.tar.gz" -C "$HOME"
+          if [[ -f "$RUNNER_TEMP/macos-profile.zip" ]]; then
+            unzip -tq "$RUNNER_TEMP/macos-profile.zip"
+            unzip -q "$RUNNER_TEMP/macos-profile.zip" -d "$HOME"
           fi
 
       - name: Prepare desktop tools
@@ -161,14 +162,15 @@ jobs:
       - name: Save macOS profile
         if: always() && steps.start-desktop.outcome == 'success'
         run: |
-          tar -czf "$RUNNER_TEMP/macos-profile.tar.gz" \
-            --exclude='Library/Keychains' \
-            --exclude='Library/Caches' \
-            -C "$HOME" Library Desktop Documents Downloads
+          rm -f "$RUNNER_TEMP/macos-profile.zip"
+          cd "$HOME"
+          zip -r -q "$RUNNER_TEMP/macos-profile.zip" \
+            Library Desktop Documents Downloads \
+            -x 'Library/Keychains/*' 'Library/Caches/*'
 
       - name: Cache macOS profile
         if: always() && steps.start-desktop.outcome == 'success'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/macos-profile.tar.gz
-          key: macos-profile-${{ github.run_id }}
+          path: ${{ runner.temp }}/macos-profile.zip
+          key: macos-profile-zip-v1-${{ github.run_id }}
