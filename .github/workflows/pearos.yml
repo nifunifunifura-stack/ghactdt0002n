@@ -37,8 +37,28 @@ jobs:
           ISO_SHA256: 9f3cab6015c99cf013d4a0d62a04312809c6a2d21999a00463ebbb6ea125452c
         run: |
           if [[ ! -s "$RUNNER_TEMP/pearos.iso" ]]; then
+            download_url=$(
+              curl --fail --show-error --silent \
+                -H 'Origin: https://pearos.xyz' \
+                -H 'Referer: https://pearos.xyz/nicecore/' \
+                -H 'Content-Type: application/json' \
+                --data '{"file":"pearOS-NiceC0re-2026.11-x86_64.iso"}' \
+                https://iso.pearos.xyz/freepoint \
+                | python3 -c '
+          import json
+          import sys
+          from urllib.parse import urlparse
+
+          url = json.load(sys.stdin).get("url")
+          parsed = urlparse(url or "")
+          if parsed.scheme != "https" or parsed.hostname != "iso.pearos.xyz":
+              raise SystemExit("PearOS free-download endpoint returned an invalid URL.")
+          print(url)
+          '
+            )
+
             curl --fail --show-error --location --retry 5 \
-              https://iso.pearos.xyz/iso/pearOS-NiceC0re-2026.11-x86_64.iso \
+              "$download_url" \
               --output "$RUNNER_TEMP/pearos.iso"
           fi
           echo "$ISO_SHA256  $RUNNER_TEMP/pearos.iso" | sha256sum --check
