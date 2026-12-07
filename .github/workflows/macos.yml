@@ -127,7 +127,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
             -R 80:127.0.0.1:6901 \
-            localhost.run \
+            nokey@localhost.run \
             >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
 
