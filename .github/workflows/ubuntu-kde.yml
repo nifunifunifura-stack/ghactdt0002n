@@ -1,0 +1,135 @@
+name: Ubuntu KDE
+
+on:
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Restore Ubuntu KDE profile
+        id: restore-kde-profile
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ubuntu-kde-profile.enc
+          key: ubuntu-kde-profile-${{ github.run_id }}
+          restore-keys: |
+            ubuntu-kde-profile-
+
+      - name: Restore cloudflared
+        id: restore-cloudflared
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Prepare cloudflared
+        run: |
+          if [[ ! -x "$RUNNER_TEMP/cloudflared" ]]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          fi
+          chmod +x "$RUNNER_TEMP/cloudflared"
+
+      - name: Cache cloudflared
+        if: steps.restore-cloudflared.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Decrypt Ubuntu KDE profile
+        env:
+          KDE_STATE_ENCRYPTION_KEY: ${{ secrets.KDE_STATE_ENCRYPTION_KEY }}
+        run: |
+          if [[ -z "$KDE_STATE_ENCRYPTION_KEY" ]]; then
+            echo "KDE_STATE_ENCRYPTION_KEY secret is required"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ubuntu-kde-profile"
+          if [[ -f "$RUNNER_TEMP/ubuntu-kde-profile.enc" ]]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 \
+              -pass env:KDE_STATE_ENCRYPTION_KEY \
+              -in "$RUNNER_TEMP/ubuntu-kde-profile.enc" \
+              | tar -xzf - -C "$RUNNER_TEMP/ubuntu-kde-profile"
+          fi
+
+      - name: Start Docker
+        id: start-kde
+        run: |
+          docker run -d \
+            --name ubuntu-kde \
+            --network host \
+            --add-host x:127.0.0.1 \
+            --security-opt seccomp=unconfined \
+            --shm-size=1gb \
+            --restart unless-stopped \
+            --volume "$RUNNER_TEMP/ubuntu-kde-profile:/config" \
+            -e PUID="$(id -u)" \
+            -e PGID="$(id -g)" \
+            ghcr.io/linuxserver/webtop:ubuntu-kde
+
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
+            http://localhost:3000/ >/dev/null
+
+      - name: Desktop URL https://<random-subdomain>.trycloudflare.com / Stop with curl x or x/ in Address Bar
+        run: |
+          echo "<?php passthru('pkill cloudflared');" > index.php
+          sudo nohup php -S 0.0.0.0:80 2>/dev/null &
+
+          TUNNEL_URL=""
+          for attempt in {1..4}; do
+            : > "$RUNNER_TEMP/cloudflared.log"
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://localhost:3000 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+
+            for i in {1..30}; do
+              TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1)
+
+              if [[ -n "$TUNNEL_URL" ]]; then
+                echo "検出URL: $TUNNEL_URL"
+                break 2
+              fi
+
+              sleep 2
+            done
+
+            pkill -x cloudflared 2>/dev/null || true
+            echo "Cloudflareトンネルの生成を再試行します (${attempt}/4)"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            sleep $((attempt * 15))
+          done
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "Cloudflare URLが見つかりませんでした"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+
+          while pgrep -x cloudflared >/dev/null; do
+            sleep 5
+          done
+
+      - name: Stop KDE desktop
+        if: always() && steps.start-kde.outcome == 'success'
+        run: docker stop ubuntu-kde
+
+      - name: Encrypt Ubuntu KDE profile
+        id: encrypt-kde-profile
+        if: always() && steps.start-kde.outcome == 'success'
+        env:
+          KDE_STATE_ENCRYPTION_KEY: ${{ secrets.KDE_STATE_ENCRYPTION_KEY }}
+        run: |
+          tar -czf - -C "$RUNNER_TEMP/ubuntu-kde-profile" . \
+            | openssl enc -aes-256-cbc -pbkdf2 -salt \
+                -pass env:KDE_STATE_ENCRYPTION_KEY \
+                -out "$RUNNER_TEMP/ubuntu-kde-profile.enc"
+
+      - name: Cache Ubuntu KDE profile
+        if: always() && steps.encrypt-kde-profile.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ubuntu-kde-profile.enc
+          key: ubuntu-kde-profile-${{ github.run_id }}

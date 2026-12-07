@@ -1,0 +1,118 @@
+name: Chrome
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: chrome-desktop-session
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore Chrome profile
+        id: restore-chrome-profile
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/chrome-profile
+          key: chrome-profile-${{ github.run_id }}
+          restore-keys: |
+            chrome-profile-
+
+      - name: Restore cloudflared
+        id: restore-cloudflared
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Prepare cloudflared
+        run: |
+          if [[ ! -x "$RUNNER_TEMP/cloudflared" ]]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          fi
+          chmod +x "$RUNNER_TEMP/cloudflared"
+
+      - name: Cache cloudflared
+        if: steps.restore-cloudflared.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Start Docker
+        id: start-chrome
+        run: |
+          docker run -d \
+            --name chrome \
+            --network host \
+            --security-opt seccomp=unconfined \
+            --shm-size=1gb \
+            --restart unless-stopped \
+            --volume "$RUNNER_TEMP/chrome-profile:/config" \
+            -e PUID="$(id -u)" \
+            -e PGID="$(id -g)" \
+            ghcr.io/linuxserver/chrome:latest
+
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
+            http://localhost:3000/ >/dev/null
+
+      - name: Start Cloudflare Tunnel
+        run: |
+          echo "<?php passthru('pkill cloudflared');" > index.php
+          sudo nohup php -S 0.0.0.0:80 2>/dev/null &
+
+          TUNNEL_URL=""
+          for attempt in {1..4}; do
+            : > "$RUNNER_TEMP/cloudflared.log"
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://localhost:3000 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+
+            for i in {1..30}; do
+              TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1)
+
+              if [[ -n "$TUNNEL_URL" ]]; then
+                echo "検出URL: $TUNNEL_URL"
+                echo "TUNNEL_URL=$TUNNEL_URL" >> "$GITHUB_ENV"
+                break 2
+              fi
+
+              sleep 2
+            done
+
+            pkill -x cloudflared 2>/dev/null || true
+            echo "Cloudflareトンネルの生成を再試行します (${attempt}/4)"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            sleep $((attempt * 15))
+          done
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "Cloudflare URLが見つかりませんでした"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+
+      - name: Keep Chrome desktop running
+        run: |
+          while pgrep -x cloudflared >/dev/null; do
+            sleep 5
+          done
+
+      - name: Save Chrome profile
+        if: always() && steps.start-chrome.outcome == 'success'
+        run: |
+          docker stop chrome
+          mkdir -p "$RUNNER_TEMP/chrome-profile"
+
+      - name: Cache Chrome profile
+        if: always() && steps.start-chrome.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/chrome-profile
+          key: chrome-profile-${{ github.run_id }}
