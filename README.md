@@ -38,12 +38,12 @@ Chromeワークフローでは `/config` 全体を次回の実行に引き継ぎ
 
 ## macOS Desktop
 
-GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとlocalhost.runのSSHトンネル経由でブラウザーから利用します。毎回ランダムな公開URLが発行され、GitHub Actionsのログに表示されます。
+GitHub-hosted macOS runnerのデスクトップを、voxlの低遅延ストリーミングとlocalhost.runのSSHトンネル経由でブラウザーから利用します。毎回ランダムな公開URLが発行され、GitHub Actionsのログに表示されます。
 
 ### 初回設定とpush
 
 1. macOSデスクトップを利用するリポジトリの **Settings > Secrets and variables > Actions** を開き、**New repository secret** を選びます。
-2. Nameに `MACOS_VNC_PASSWORD`、Secretに空白を含まないASCII文字1〜8文字のパスワードを入力して保存します。macOSの従来型VNC認証ではパスワードが最大8文字です。
+2. Nameに `MACOS_VOXL_PASSWORD`、Secretに16文字以上のパスワードを入力して保存します。`openssl rand -hex 24` で生成できます。
 3. [macOS Desktop workflow](./.github/workflows/macos.yml)がリポジトリのデフォルトブランチにない場合は、ローカルで追加してpushします。
 
    ```sh
@@ -58,18 +58,20 @@ GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとlocalhost.run�
 
 1. リポジトリの **Actions** タブを開きます。
 2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
-3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://.../vnc.html?...` のURLを開きます。
-4. noVNCの画面で `MACOS_VNC_PASSWORD` を入力すると接続できます。接続できない場合は、まずActionsログでワークフローが実行中か確認してください。接続画面に「サーバーへの接続に失敗しました」と表示される場合は、`Start macOS Desktop` ステップでScreen Sharingが5900番ポートを開けたか確認します。修正版のworkflowがデフォルトブランチに反映されていることを確認してから再実行してください。
+3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://.../` のURLを開きます。
+4. ブラウザーの認証画面でユーザー名は任意、パスワードは `MACOS_VOXL_PASSWORD` を入力します。画面が表示されない場合は `Start macOS Desktop` ステップのScreen Recording権限チェックを確認してください。
 
 ### 停止方法と保存データ
 
-停止するときはActions画面で実行中のワークフローをキャンセルします。終了処理でVNC関連プロセスを停止し、次回実行用の状態をキャッシュへ保存します。キャンセル後の実行結果は `cancelled` と表示されます。ワークフローの制限時間は最大6時間です。
+停止するときはActions画面で実行中のワークフローをキャンセルします。終了処理でvoxlとSSHトンネルを停止し、次回実行用の状態をキャッシュへ保存します。キャンセル後の実行結果は `cancelled` と表示されます。ワークフローの制限時間は最大6時間です。
 
 ユーザー設定と `Desktop`、`Documents`、`Downloads` のデータをZIP形式で復元・保存します。`Library/Keychains` と `Library/Caches` は対象外のため、Keychain内の情報や一時キャッシュは引き継がれません。キャッシュ形式の変更により、以前のtar形式キャッシュは引き継がれず、次回実行時に新しいプロファイルキャッシュが作成されます。保存データは暗号化されず、リポジトリにアクセスできるユーザーはキャッシュ内のデータにアクセスできます。機密データを扱う場合はプライベートリポジトリを使用してください。キャッシュはGitHub Actionsの保持期限・容量制限の対象です。
 
-localhost.runのURLを知っている人はデスクトップへ接続できますが、画面操作には `MACOS_VNC_PASSWORD` が必要です。URLはActionsログに表示されるため、ログの閲覧権限を必要な人に限定してください。SSHトンネルはlocalhost.runの公開ED25519ホスト鍵指紋を照合して接続します。無料トンネルの混雑状況により速度や可用性が変わる場合があります。従来型VNC認証には方式上の制約があるため、URLやパスワードを公開せず、信頼できるユーザーだけがアクセスできるリポジトリで使用してください。
+localhost.runのURLはActionsログに表示されます。画面操作には `MACOS_VOXL_PASSWORD` が必要ですが、URLとパスワードの両方を公開しないでください。公開リポジトリではURLが誰でも見られるため、認証を無効にしないでください。SSHトンネルはlocalhost.runの公開ED25519ホスト鍵指紋を照合して接続します。無料トンネルの混雑状況により速度や可用性が変わる場合があります。
 
-noVNC経由の入力では日本語IMEが正常に動作しないことがあります。これはこの方式の制約であり、ワークフロー設定だけでは解消できません。
+voxlはH.264/WebCodecsで画面を配信します。日本語はvoxlのClipboard機能から入力先へ貼り付けてください。macOSのScreen RecordingとAccessibilityの許可を必要とするため、workflowは起動時に画面キャプチャを検査します。GitHub-hosted runnerで権限が許可されず検査に失敗する場合は、画面表示できません。この場合はActionsログのエラーを確認してください。
+
+voxlの詳細は[上流README](https://github.com/tembo/voxl#macos)を参照してください。
 
 ## Firefox / Ubuntu KDE の設定
 

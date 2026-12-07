@@ -33,17 +33,20 @@ jobs:
             unzip -q "$RUNNER_TEMP/macos-profile.zip" -d "$HOME"
           fi
 
+      - name: Validate voxl password
+        env:
+          MACOS_VOXL_PASSWORD: ${{ secrets.MACOS_VOXL_PASSWORD }}
+        run: |
+          if [[ ${#MACOS_VOXL_PASSWORD} -lt 16 ]]; then
+            echo "Set the MACOS_VOXL_PASSWORD repository secret to at least 16 characters."
+            exit 1
+          fi
+
       - name: Prepare desktop tools
         run: |
-          mkdir -p "$RUNNER_TEMP/novnc"
-          curl --fail --show-error --location --retry 5 \
-            https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.tar.gz \
-            --output "$RUNNER_TEMP/novnc.tar.gz"
-          tar -xzf "$RUNNER_TEMP/novnc.tar.gz" \
-            --strip-components=1 -C "$RUNNER_TEMP/novnc"
-
-          python3 -m venv "$RUNNER_TEMP/websockify-venv"
-          "$RUNNER_TEMP/websockify-venv/bin/pip" install --disable-pip-version-check websockify
+          brew install rust x264 opus pkgconf esbuild
+          cargo install --locked --version 0.4.1 voxl-server
+          "$HOME/.cargo/bin/voxl" --version
 
       - name: Verify localhost.run SSH host key
         run: |
@@ -65,78 +68,51 @@ jobs:
       - name: Start macOS desktop
         id: start-desktop
         env:
-          VNC_PASSWORD: ${{ secrets.MACOS_VNC_PASSWORD }}
+          VOXL_PASSWORD: ${{ secrets.MACOS_VOXL_PASSWORD }}
           LC_ALL: C
         run: |
-          if [[ ! "$VNC_PASSWORD" =~ ^[[:graph:]]{1,8}$ ]]; then
-            echo "Set the MACOS_VNC_PASSWORD repository secret to 1-8 non-space ASCII characters."
+          if [[ ! -x "$HOME/.cargo/bin/voxl" ]]; then
+            echo "The voxl executable was not installed."
             exit 1
           fi
 
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -activate -configure -access -on -privs -all \
-            -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASSWORD" \
-            -restart -agent
+          "$HOME/.cargo/bin/voxl" \
+            --addr=127.0.0.1 \
+            --port=6901 \
+            --enable-basic-auth=true \
+            --allowed-hosts=.lhr.life \
+            --audio-enabled=false \
+            >"$RUNNER_TEMP/voxl.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/voxl.pid"
 
-          sudo launchctl enable system/com.apple.screensharing
-          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist
-
-          for attempt in {1..15}; do
-            if nc -z 127.0.0.1 5900; then
-              echo "macOS Screen Sharing is listening on port 5900."
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:6901/healthz >/dev/null; then
+              echo "voxl is listening on port 6901."
               break
             fi
-            sleep 1
+            if ! kill -0 "$(cat "$RUNNER_TEMP/voxl.pid")" 2>/dev/null; then
+              break
+            fi
+            sleep 2
           done
 
-          if ! nc -z 127.0.0.1 5900; then
-            echo "macOS Screen Sharing did not open port 5900."
-            sudo launchctl print system/com.apple.screensharing || true
+          if ! curl --fail --silent http://127.0.0.1:6901/healthz >/dev/null; then
+            echo "voxl did not become ready. Check macOS screen recording and accessibility permissions."
+            python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(errors="replace").replace(sys.argv[2], "[REDACTED]"))' \
+              "$RUNNER_TEMP/voxl.log" "$VOXL_PASSWORD"
             exit 1
           fi
 
-          python3 - <<'PY'
-          import socket
-          import struct
-
-          def read_exact(connection, size):
-              data = bytearray()
-              while len(data) < size:
-                  chunk = connection.recv(size - len(data))
-                  if not chunk:
-                      raise SystemExit("Screen Sharing closed the RFB handshake unexpectedly.")
-                  data.extend(chunk)
-              return bytes(data)
-
-          with socket.create_connection(("127.0.0.1", 5900), timeout=5) as connection:
-              connection.settimeout(5)
-              banner = read_exact(connection, 12)
-              if len(banner) != 12 or not banner.startswith(b"RFB "):
-                  raise SystemExit("Screen Sharing did not return a valid RFB banner.")
-              server_minor = int(banner[8:11])
-              connection.sendall(f"RFB 003.{min(server_minor, 8):03d}\n".encode())
-              if server_minor <= 3:
-                  security_types = {struct.unpack("!I", read_exact(connection, 4))[0]}
-              else:
-                  count = read_exact(connection, 1)[0]
-                  if count == 0:
-                      raise SystemExit("Screen Sharing did not offer any RFB authentication methods.")
-                  security_types = set(read_exact(connection, count))
-              if 2 not in security_types:
-                  raise SystemExit(
-                      "Screen Sharing is not offering VNC password authentication; "
-                      "check the kickstart VNC legacy settings."
-                  )
-              print("Screen Sharing offers VNC password authentication.")
-          PY
-
-          "$RUNNER_TEMP/websockify-venv/bin/websockify" \
-            --web="$RUNNER_TEMP/novnc" 6080 127.0.0.1:5900 \
-            >"$RUNNER_TEMP/websockify.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/websockify.pid"
-
-          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused \
-            http://localhost:6080/vnc.html >/dev/null
+          if ! curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
+            --user ":$VOXL_PASSWORD" \
+            http://127.0.0.1:6901/screenshot \
+            --output "$RUNNER_TEMP/voxl-permission-check.png"; then
+            echo "voxl could not capture the macOS screen. Check Screen Recording permission."
+            python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(errors="replace").replace(sys.argv[2], "[REDACTED]"))' \
+              "$RUNNER_TEMP/voxl.log" "$VOXL_PASSWORD"
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/voxl-permission-check.png"
 
       - name: Start localhost.run tunnel
         run: |
@@ -150,7 +126,7 @@ jobs:
             -o ServerAliveCountMax=3 \
             -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
-            -R 80:127.0.0.1:6080 \
+            -R 80:127.0.0.1:6901 \
             nokey@localhost.run \
             >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
@@ -160,7 +136,8 @@ jobs:
               "$RUNNER_TEMP/localhost-run.log" | head -n 1)
 
             if [[ -n "$TUNNEL_URL" ]]; then
-              echo "macOS desktop: $TUNNEL_URL/vnc.html?autoconnect=true&resize=scale"
+              echo "macOS desktop: $TUNNEL_URL/"
+              echo "Enter the MACOS_VOXL_PASSWORD when prompted by the browser."
               break
             fi
 
@@ -177,14 +154,15 @@ jobs:
           fi
 
           tunnel_pid=$(cat "$RUNNER_TEMP/localhost-run.pid")
-          websockify_pid=$(cat "$RUNNER_TEMP/websockify.pid")
-          while kill -0 "$tunnel_pid" 2>/dev/null && kill -0 "$websockify_pid" 2>/dev/null; do
+          voxl_pid=$(cat "$RUNNER_TEMP/voxl.pid")
+          while kill -0 "$tunnel_pid" 2>/dev/null && kill -0 "$voxl_pid" 2>/dev/null; do
             sleep 10
           done
 
-          if ! kill -0 "$websockify_pid" 2>/dev/null; then
-            echo "noVNC exited unexpectedly."
-            cat "$RUNNER_TEMP/websockify.log"
+          if ! kill -0 "$voxl_pid" 2>/dev/null; then
+            echo "voxl exited unexpectedly."
+            python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(errors="replace").replace(sys.argv[2], "[REDACTED]"))' \
+              "$RUNNER_TEMP/voxl.log" "$VOXL_PASSWORD"
           else
             echo "localhost.run tunnel exited unexpectedly."
             cat "$RUNNER_TEMP/localhost-run.log"
@@ -194,7 +172,7 @@ jobs:
       - name: Stop macOS desktop services
         if: always() && steps.start-desktop.outcome == 'success'
         run: |
-          for pid_file in localhost-run.pid websockify.pid; do
+          for pid_file in localhost-run.pid voxl.pid; do
             if [[ -f "$RUNNER_TEMP/$pid_file" ]]; then
               pid=$(cat "$RUNNER_TEMP/$pid_file")
               if kill -0 "$pid" 2>/dev/null; then
