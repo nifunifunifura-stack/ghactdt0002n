@@ -1,0 +1,110 @@
+name: Windows Desktop
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-desktop-session
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out workflow scripts
+        uses: actions/checkout@v4
+
+      - name: Restore encrypted Windows profile
+        id: restore-profile
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/windows-desktop-state.enc
+          key: windows-desktop-state-v1-${{ github.run_id }}
+          restore-keys: |
+            windows-desktop-state-v1-
+
+      - name: Validate state encryption key
+        env:
+          WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY: ${{ secrets.WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY }}
+          WINDOWS_DESKTOP_PASSWORD: ${{ secrets.WINDOWS_DESKTOP_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY)) {
+            throw "Set the WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY repository secret."
+          }
+          try {
+            $key = [Convert]::FromBase64String($env:WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY)
+          } catch {
+            throw "WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key."
+          }
+          if ($key.Length -ne 32) {
+            throw "WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_DESKTOP_PASSWORD) -or $env:WINDOWS_DESKTOP_PASSWORD.Length -lt 16) {
+            throw "Set WINDOWS_DESKTOP_PASSWORD to a password of at least 16 characters."
+          }
+
+      - name: Restore Windows profile files
+        env:
+          WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY: ${{ secrets.WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY }}
+        shell: pwsh
+        run: ./.github/scripts/restore-windows-desktop-state.ps1
+
+      - name: Download and verify voxl
+        shell: pwsh
+        run: |
+          $voxlUrl = "https://github.com/user2351000/voxl-windows-builds/releases/download/voxl-v0.4.1/voxl.exe"
+          $voxlPath = Join-Path $env:RUNNER_TEMP "voxl.exe"
+          $expectedSha256 = "af8ce592d4a0eeca1dee8f55be9ed2165c3e942aac277cdde16e09ba783c7fee"
+          Invoke-WebRequest -Uri $voxlUrl -OutFile $voxlPath
+          $actualSha256 = (Get-FileHash -Path $voxlPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Downloaded voxl.exe did not match the pinned SHA-256 checksum."
+          }
+          "Verified voxl.exe SHA-256: $actualSha256"
+
+      - name: Verify localhost.run SSH host key
+        shell: pwsh
+        run: |
+          $knownHosts = Join-Path $env:RUNNER_TEMP "localhost-run-known-hosts"
+          "localhost.run ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILVqOuSMnyeGDVO1lG6EaG5In/dXABCchhmHKkuRU2s9" |
+            Set-Content -Path $knownHosts -Encoding ascii
+          if (-not (Test-Path $knownHosts) -or (Get-Item $knownHosts).Length -eq 0) {
+            throw "Could not write the pinned localhost.run SSH host key."
+          }
+          "Pinned localhost.run ED25519 host key fingerprint: SHA256:pG6qrBxubYfWa1Zadu/V0NUgjEDiBds/7e2xzte/QNM"
+
+      - name: Start Windows desktop
+        id: start-desktop
+        env:
+          WINDOWS_DESKTOP_PASSWORD: ${{ secrets.WINDOWS_DESKTOP_PASSWORD }}
+          WINDOWS_DESKTOP_VOXL_PATH: ${{ runner.temp }}/voxl.exe
+          WINDOWS_DESKTOP_KNOWN_HOSTS: ${{ runner.temp }}/localhost-run-known-hosts
+        shell: pwsh
+        run: node .github/scripts/windows-desktop.js
+
+      - name: Archive Windows profile files
+        id: archive-profile
+        if: always() && steps.start-desktop.outcome == 'success'
+        shell: pwsh
+        run: ./.github/scripts/archive-windows-desktop-state.ps1
+
+      - name: Encrypt Windows profile files
+        id: encrypt-profile
+        if: always() && steps.archive-profile.outcome == 'success'
+        env:
+          WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY: ${{ secrets.WINDOWS_DESKTOP_STATE_ENCRYPTION_KEY }}
+        shell: pwsh
+        run: node .github/scripts/windows-desktop-state.js encrypt "$env:RUNNER_TEMP/windows-desktop-state.zip" "$env:RUNNER_TEMP/windows-desktop-state.enc"
+
+      - name: Cache encrypted Windows profile
+        if: always() && steps.encrypt-profile.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/windows-desktop-state.enc
+          key: windows-desktop-state-v1-${{ github.run_id }}
