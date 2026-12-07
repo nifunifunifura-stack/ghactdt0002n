@@ -1,0 +1,284 @@
+name: PearOS
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: pearos-session
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Restore PearOS VM state
+        id: restore-pearos-state
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pearos-state
+          key: pearos-state-${{ github.run_id }}
+          restore-keys: |
+            pearos-state-
+
+      - name: Restore PearOS ISO
+        id: restore-pearos-iso
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pearos.iso
+          key: pearos-iso-2026.11-v1
+
+      - name: Download and verify PearOS ISO
+        env:
+          ISO_SHA256: 9f3cab6015c99cf013d4a0d62a04312809c6a2d21999a00463ebbb6ea125452c
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/pearos.iso" ]]; then
+            curl --fail --show-error --location --retry 5 \
+              https://iso.pearos.xyz/iso/pearOS-NiceC0re-2026.11-x86_64.iso \
+              --output "$RUNNER_TEMP/pearos.iso"
+          fi
+          echo "$ISO_SHA256  $RUNNER_TEMP/pearos.iso" | sha256sum --check
+
+      - name: Cache PearOS ISO
+        if: steps.restore-pearos-iso.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pearos.iso
+          key: pearos-iso-2026.11-v1
+
+      - name: Restore cloudflared
+        id: restore-cloudflared
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Prepare desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y qemu-system-x86 ovmf novnc websockify
+
+          if [[ ! -x "$RUNNER_TEMP/cloudflared" ]]; then
+            curl --fail --show-error --location --retry 5 \
+              https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+              --output "$RUNNER_TEMP/cloudflared"
+          fi
+          chmod +x "$RUNNER_TEMP/cloudflared"
+
+      - name: Cache cloudflared
+        if: steps.restore-cloudflared.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cloudflared
+          key: cloudflared-linux-amd64-v1
+
+      - name: Prepare PearOS VM
+        id: prepare-vm
+        run: |
+          state_dir="$RUNNER_TEMP/pearos-state"
+          mkdir -p "$state_dir"
+
+          if [[ ! -s "$state_dir/pearos.qcow2" ]]; then
+            qemu-img create -f qcow2 "$state_dir/pearos.qcow2" 40G
+          fi
+
+          ovmf_vars=$(find /usr/share -type f -name 'OVMF_VARS_4M.fd' -print -quit)
+          if [[ -z "$ovmf_vars" ]]; then
+            echo "Could not find the OVMF variable store template."
+            exit 1
+          fi
+          if [[ ! -s "$state_dir/OVMF_VARS.fd" ]]; then
+            cp "$ovmf_vars" "$state_dir/OVMF_VARS.fd"
+          fi
+
+      - name: Start PearOS VM
+        id: start-vm
+        run: |
+          ovmf_code=$(find /usr/share -type f -name 'OVMF_CODE_4M.fd' -print -quit)
+          if [[ -z "$ovmf_code" ]]; then
+            echo "Could not find the OVMF firmware image."
+            exit 1
+          fi
+
+          nohup qemu-system-x86_64 \
+            -name pearos \
+            -machine q35,accel=kvm:tcg \
+            -cpu max \
+            -m 8G \
+            -smp 2 \
+            -drive if=pflash,format=raw,unit=0,file="$ovmf_code",readonly=on \
+            -drive if=pflash,format=raw,unit=1,file="$RUNNER_TEMP/pearos-state/OVMF_VARS.fd" \
+            -drive file="$RUNNER_TEMP/pearos.iso",media=cdrom,readonly=on \
+            -drive file="$RUNNER_TEMP/pearos-state/pearos.qcow2",if=virtio,format=qcow2 \
+            -boot menu=on,order=c,d \
+            -device qemu-xhci \
+            -device usb-tablet \
+            -device virtio-net-pci,netdev=net0 \
+            -netdev user,id=net0 \
+            -vga std \
+            -display none \
+            -vnc 127.0.0.1:0 \
+            -qmp "unix:$RUNNER_TEMP/pearos-qmp.sock,server=on,wait=off" \
+            >"$RUNNER_TEMP/pearos-qemu.log" 2>&1 </dev/null &
+
+          echo "$!" > "$RUNNER_TEMP/pearos-qemu.pid"
+
+      - name: Start noVNC
+        id: start-novnc
+        run: |
+          nohup websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5900 \
+            >"$RUNNER_TEMP/pearos-novnc.log" 2>&1 </dev/null &
+          echo "$!" > "$RUNNER_TEMP/pearos-novnc.pid"
+
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused \
+            http://localhost:6080/vnc.html >/dev/null
+
+      - name: Start PearOS browser session
+        id: start-tunnel
+        run: |
+          TUNNEL_URL=""
+          for attempt in {1..4}; do
+            : > "$RUNNER_TEMP/cloudflared.log"
+            nohup "$RUNNER_TEMP/cloudflared" tunnel --url http://localhost:6080 --no-autoupdate \
+              >"$RUNNER_TEMP/cloudflared.log" 2>&1 </dev/null &
+            echo "$!" > "$RUNNER_TEMP/cloudflared.pid"
+
+            for i in {1..30}; do
+              TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
+                "$RUNNER_TEMP/cloudflared.log" | head -n 1)
+
+              if [[ -n "$TUNNEL_URL" ]]; then
+                echo "PearOS desktop: $TUNNEL_URL/vnc.html?autoconnect=true&resize=scale"
+                break 2
+              fi
+
+              if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+
+            if kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
+              kill "$(cat "$RUNNER_TEMP/cloudflared.pid")"
+              for i in {1..10}; do
+                kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || break
+                sleep 1
+              done
+            fi
+            echo "Cloudflare tunnel creation retry (${attempt}/4)"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            sleep $((attempt * 15))
+          done
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "Could not obtain a Cloudflare tunnel URL."
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+
+          qemu_pid=$(cat "$RUNNER_TEMP/pearos-qemu.pid")
+          cloudflared_pid=$(cat "$RUNNER_TEMP/cloudflared.pid")
+          while kill -0 "$qemu_pid" 2>/dev/null && kill -0 "$cloudflared_pid" 2>/dev/null; do
+            sleep 10
+          done
+
+          if ! kill -0 "$qemu_pid" 2>/dev/null; then
+            echo "PearOS VM exited unexpectedly."
+            cat "$RUNNER_TEMP/pearos-qemu.log"
+            exit 1
+          fi
+
+          echo "Cloudflare tunnel exited unexpectedly."
+          cat "$RUNNER_TEMP/cloudflared.log"
+          exit 1
+
+      - name: Stop PearOS VM
+        id: stop-vm
+        if: always() && steps.start-vm.outcome == 'success'
+        run: |
+          qemu_pid=$(cat "$RUNNER_TEMP/pearos-qemu.pid")
+          if ! kill -0 "$qemu_pid" 2>/dev/null; then
+            echo "PearOS VM exited before a controlled shutdown."
+            exit 1
+          fi
+
+          for pid_file in pearos-qemu.pid pearos-novnc.pid cloudflared.pid; do
+            if [[ -f "$RUNNER_TEMP/$pid_file" ]]; then
+              pid=$(cat "$RUNNER_TEMP/$pid_file")
+              if [[ "$pid_file" != "pearos-qemu.pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill -TERM "$pid"
+              fi
+            fi
+          done
+
+          python3 - "$RUNNER_TEMP/pearos-qmp.sock" system_powerdown <<'PY'
+          import json
+          import socket
+          import sys
+
+          with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+              connection.settimeout(10)
+              connection.connect(sys.argv[1])
+              stream = connection.makefile("rwb", buffering=0)
+              if not stream.readline():
+                  raise RuntimeError("QEMU did not send a QMP greeting.")
+              for command in ("qmp_capabilities", sys.argv[2]):
+                  stream.write(json.dumps({"execute": command}).encode() + b"\r\n")
+                  while True:
+                      line = stream.readline()
+                      if not line:
+                          raise RuntimeError(f"QEMU closed QMP before replying to {command}.")
+                      response = json.loads(line)
+                      if "error" in response:
+                          raise RuntimeError(response["error"]["desc"])
+                      if "return" in response:
+                          break
+          PY
+
+          for i in {1..60}; do
+            kill -0 "$qemu_pid" 2>/dev/null || exit 0
+            sleep 2
+          done
+
+          python3 - "$RUNNER_TEMP/pearos-qmp.sock" quit <<'PY'
+          import json
+          import socket
+          import sys
+
+          with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+              connection.settimeout(10)
+              connection.connect(sys.argv[1])
+              stream = connection.makefile("rwb", buffering=0)
+              if not stream.readline():
+                  raise RuntimeError("QEMU did not send a QMP greeting.")
+              for command in ("qmp_capabilities", sys.argv[2]):
+                  stream.write(json.dumps({"execute": command}).encode() + b"\r\n")
+                  while True:
+                      line = stream.readline()
+                      if not line:
+                          break
+                      response = json.loads(line)
+                      if "error" in response:
+                          raise RuntimeError(response["error"]["desc"])
+                      if "return" in response:
+                          break
+          PY
+
+          for i in {1..30}; do
+            kill -0 "$qemu_pid" 2>/dev/null || exit 0
+            sleep 2
+          done
+
+          echo "PearOS VM did not stop cleanly; refusing to cache its disk."
+          exit 1
+
+      - name: Cache PearOS VM state
+        if: always() && steps.start-vm.outcome == 'success' && steps.stop-vm.outcome == 'success' && steps.start-tunnel.outcome != 'failure'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pearos-state
+          key: pearos-state-${{ github.run_id }}
