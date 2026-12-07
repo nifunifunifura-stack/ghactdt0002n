@@ -59,7 +59,7 @@ GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとCloudflare Quic
 1. リポジトリの **Actions** タブを開きます。
 2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
 3. 実行中の `Start Cloudflare Tunnel` ステップのログから `macOS desktop: https://...trycloudflare.com/vnc.html?...` のURLを開きます。
-4. noVNCの画面で `MACOS_VNC_PASSWORD` を入力すると接続できます。接続できない場合は、まずActionsログでワークフローが実行中か確認してください。
+4. noVNCの画面で `MACOS_VNC_PASSWORD` を入力すると接続できます。接続できない場合は、まずActionsログでワークフローが実行中か確認してください。接続画面に「サーバーへの接続に失敗しました」と表示される場合は、`Start macOS Desktop` ステップでScreen Sharingが5900番ポートを開けたか確認します。修正版のworkflowがデフォルトブランチに反映されていることを確認してから再実行してください。
 
 ### 停止方法と保存データ
 

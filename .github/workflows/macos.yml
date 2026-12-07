@@ -64,6 +64,23 @@ jobs:
             -clientopts -setvnclegacy -vnclegacy yes -setvncpw "$VNC_PASSWORD" \
             -restart -agent
 
+          sudo launchctl enable system/com.apple.screensharing
+          sudo launchctl kickstart -k system/com.apple.screensharing
+
+          for attempt in {1..15}; do
+            if nc -z 127.0.0.1 5900; then
+              echo "macOS Screen Sharing is listening on port 5900."
+              break
+            fi
+            sleep 1
+          done
+
+          if ! nc -z 127.0.0.1 5900; then
+            echo "macOS Screen Sharing did not open port 5900."
+            sudo launchctl print system/com.apple.screensharing || true
+            exit 1
+          fi
+
           "$RUNNER_TEMP/websockify-venv/bin/websockify" \
             --web="$RUNNER_TEMP/novnc" 6080 127.0.0.1:5900 \
             >"$RUNNER_TEMP/websockify.log" 2>&1 &
