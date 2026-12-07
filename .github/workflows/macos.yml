@@ -127,12 +127,12 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
             -R 80:127.0.0.1:6901 \
-            nokey@localhost.run \
+            localhost.run \
             >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
 
           for i in {1..90}; do
-            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.(lhr\.life|localhost\.run)' \
+            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.lhr\.rocks' \
               "$RUNNER_TEMP/localhost-run.log" | head -n 1)
 
             if [[ -n "$TUNNEL_URL" ]]; then
