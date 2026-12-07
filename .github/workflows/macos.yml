@@ -62,7 +62,7 @@ jobs:
 
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -configure -access -on -privs -all \
-            -clientopts -setvnclegacy -vnclegacy yes -setvncpw "$VNC_PASSWORD" \
+            -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASSWORD" \
             -restart -agent
 
           sudo launchctl enable system/com.apple.screensharing
@@ -81,6 +81,41 @@ jobs:
             sudo launchctl print system/com.apple.screensharing || true
             exit 1
           fi
+
+          python3 - <<'PY'
+          import socket
+          import struct
+
+          def read_exact(connection, size):
+              data = bytearray()
+              while len(data) < size:
+                  chunk = connection.recv(size - len(data))
+                  if not chunk:
+                      raise SystemExit("Screen Sharing closed the RFB handshake unexpectedly.")
+                  data.extend(chunk)
+              return bytes(data)
+
+          with socket.create_connection(("127.0.0.1", 5900), timeout=5) as connection:
+              connection.settimeout(5)
+              banner = read_exact(connection, 12)
+              if len(banner) != 12 or not banner.startswith(b"RFB "):
+                  raise SystemExit("Screen Sharing did not return a valid RFB banner.")
+              server_minor = int(banner[8:11])
+              connection.sendall(f"RFB 003.{min(server_minor, 8):03d}\n".encode())
+              if server_minor <= 3:
+                  security_types = {struct.unpack("!I", read_exact(connection, 4))[0]}
+              else:
+                  count = read_exact(connection, 1)[0]
+                  if count == 0:
+                      raise SystemExit("Screen Sharing did not offer any RFB authentication methods.")
+                  security_types = set(read_exact(connection, count))
+              if 2 not in security_types:
+                  raise SystemExit(
+                      "Screen Sharing is not offering VNC password authentication; "
+                      "check the kickstart VNC legacy settings."
+                  )
+              print("Screen Sharing offers VNC password authentication.")
+          PY
 
           "$RUNNER_TEMP/websockify-venv/bin/websockify" \
             --web="$RUNNER_TEMP/novnc" 6080 127.0.0.1:5900 \
