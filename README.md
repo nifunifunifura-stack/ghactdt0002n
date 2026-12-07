@@ -38,7 +38,7 @@ Chromeワークフローでは `/config` 全体を次回の実行に引き継ぎ
 
 ## macOS Desktop
 
-GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとCloudflare Quick Tunnel経由でブラウザーから利用します。
+GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとlocalhost.runのSSHトンネル経由でブラウザーから利用します。毎回ランダムな公開URLが発行され、GitHub Actionsのログに表示されます。
 
 ### 初回設定とpush
 
@@ -58,7 +58,7 @@ GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとCloudflare Quic
 
 1. リポジトリの **Actions** タブを開きます。
 2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
-3. 実行中の `Start Cloudflare Tunnel` ステップのログから `macOS desktop: https://...trycloudflare.com/vnc.html?...` のURLを開きます。
+3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://.../vnc.html?...` のURLを開きます。
 4. noVNCの画面で `MACOS_VNC_PASSWORD` を入力すると接続できます。接続できない場合は、まずActionsログでワークフローが実行中か確認してください。接続画面に「サーバーへの接続に失敗しました」と表示される場合は、`Start macOS Desktop` ステップでScreen Sharingが5900番ポートを開けたか確認します。修正版のworkflowがデフォルトブランチに反映されていることを確認してから再実行してください。
 
 ### 停止方法と保存データ
@@ -67,7 +67,7 @@ GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとCloudflare Quic
 
 ユーザー設定と `Desktop`、`Documents`、`Downloads` のデータをZIP形式で復元・保存します。`Library/Keychains` と `Library/Caches` は対象外のため、Keychain内の情報や一時キャッシュは引き継がれません。キャッシュ形式の変更により、以前のtar形式キャッシュは引き継がれず、次回実行時に新しいプロファイルキャッシュが作成されます。保存データは暗号化されず、リポジトリにアクセスできるユーザーはキャッシュ内のデータにアクセスできます。機密データを扱う場合はプライベートリポジトリを使用してください。キャッシュはGitHub Actionsの保持期限・容量制限の対象です。
 
-Cloudflare Quick TunnelのURLを知っている人はデスクトップ画面にアクセスできます。VNCパスワードはログに出力されませんが、従来型VNC認証には方式上の制約があります。URLやパスワードを公開せず、信頼できるユーザーだけがアクセスできるリポジトリで使用してください。
+localhost.runのURLを知っている人はデスクトップへ接続できますが、画面操作には `MACOS_VNC_PASSWORD` が必要です。URLはActionsログに表示されるため、ログの閲覧権限を必要な人に限定してください。SSHトンネルはlocalhost.runの公開ED25519ホスト鍵指紋を照合して接続します。無料トンネルの混雑状況により速度や可用性が変わる場合があります。従来型VNC認証には方式上の制約があるため、URLやパスワードを公開せず、信頼できるユーザーだけがアクセスできるリポジトリで使用してください。
 
 noVNC経由の入力では日本語IMEが正常に動作しないことがあります。これはこの方式の制約であり、ワークフロー設定だけでは解消できません。
 

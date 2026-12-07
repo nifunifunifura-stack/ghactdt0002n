@@ -35,10 +35,6 @@ jobs:
 
       - name: Prepare desktop tools
         run: |
-          if ! command -v cloudflared >/dev/null 2>&1; then
-            brew install cloudflared
-          fi
-
           mkdir -p "$RUNNER_TEMP/novnc"
           curl --fail --show-error --location --retry 5 \
             https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.tar.gz \
@@ -48,6 +44,23 @@ jobs:
 
           python3 -m venv "$RUNNER_TEMP/websockify-venv"
           "$RUNNER_TEMP/websockify-venv/bin/pip" install --disable-pip-version-check websockify
+
+      - name: Verify localhost.run SSH host key
+        run: |
+          ssh-keyscan -T 10 -t ed25519 localhost.run 2>/dev/null \
+            > "$RUNNER_TEMP/localhost-run-known-hosts"
+
+          if [[ ! -s "$RUNNER_TEMP/localhost-run-known-hosts" ]]; then
+            echo "Could not retrieve the localhost.run SSH host key."
+            exit 1
+          fi
+
+          fingerprint=$(ssh-keygen -lf "$RUNNER_TEMP/localhost-run-known-hosts" -E sha256)
+          if [[ "$fingerprint" != *"SHA256:pG6qrBxubYfWa1Zadu/V0NUgjEDiBds/7e2xzte/QNM"* ]]; then
+            echo "The localhost.run SSH host key fingerprint did not match its published ED25519 fingerprint."
+            exit 1
+          fi
+          echo "Verified localhost.run SSH host key fingerprint."
 
       - name: Start macOS desktop
         id: start-desktop
@@ -125,51 +138,47 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused \
             http://localhost:6080/vnc.html >/dev/null
 
-      - name: Start Cloudflare Tunnel
+      - name: Start localhost.run tunnel
         run: |
           TUNNEL_URL=""
-          for attempt in {1..4}; do
-            : > "$RUNNER_TEMP/cloudflared.log"
-            cloudflared tunnel --url http://localhost:6080 --no-autoupdate \
-              >"$RUNNER_TEMP/cloudflared.log" 2>&1 &
-            echo "$!" > "$RUNNER_TEMP/cloudflared.pid"
+          : > "$RUNNER_TEMP/localhost-run.log"
+          ssh -T \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
+            -R 80:127.0.0.1:6080 \
+            nokey@localhost.run \
+            >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
 
-            for i in {1..30}; do
-              TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
-                "$RUNNER_TEMP/cloudflared.log" | head -n 1)
+          for i in {1..90}; do
+            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.(lhr\.life|localhost\.run)' \
+              "$RUNNER_TEMP/localhost-run.log" | head -n 1)
 
-              if [[ -n "$TUNNEL_URL" ]]; then
-                echo "macOS desktop: $TUNNEL_URL/vnc.html?autoconnect=true&resize=scale"
-                break 2
-              fi
-
-              if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
-                break
-              fi
-              sleep 2
-            done
-
-            if kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
-              kill "$(cat "$RUNNER_TEMP/cloudflared.pid")"
-              for i in {1..10}; do
-                kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || break
-                sleep 1
-              done
+            if [[ -n "$TUNNEL_URL" ]]; then
+              echo "macOS desktop: $TUNNEL_URL/vnc.html?autoconnect=true&resize=scale"
+              break
             fi
-            echo "Cloudflare tunnel creation retry (${attempt}/4)"
-            cat "$RUNNER_TEMP/cloudflared.log"
-            sleep $((attempt * 15))
+
+            if ! kill -0 "$(cat "$RUNNER_TEMP/localhost-run.pid")" 2>/dev/null; then
+              break
+            fi
+            sleep 2
           done
 
           if [[ -z "$TUNNEL_URL" ]]; then
-            echo "Could not obtain a Cloudflare tunnel URL."
-            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "Could not obtain a localhost.run tunnel URL."
+            cat "$RUNNER_TEMP/localhost-run.log"
             exit 1
           fi
 
-          cloudflared_pid=$(cat "$RUNNER_TEMP/cloudflared.pid")
+          tunnel_pid=$(cat "$RUNNER_TEMP/localhost-run.pid")
           websockify_pid=$(cat "$RUNNER_TEMP/websockify.pid")
-          while kill -0 "$cloudflared_pid" 2>/dev/null && kill -0 "$websockify_pid" 2>/dev/null; do
+          while kill -0 "$tunnel_pid" 2>/dev/null && kill -0 "$websockify_pid" 2>/dev/null; do
             sleep 10
           done
 
@@ -177,15 +186,15 @@ jobs:
             echo "noVNC exited unexpectedly."
             cat "$RUNNER_TEMP/websockify.log"
           else
-            echo "Cloudflare tunnel exited unexpectedly."
-            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "localhost.run tunnel exited unexpectedly."
+            cat "$RUNNER_TEMP/localhost-run.log"
           fi
           exit 1
 
       - name: Stop macOS desktop services
         if: always() && steps.start-desktop.outcome == 'success'
         run: |
-          for pid_file in cloudflared.pid websockify.pid; do
+          for pid_file in localhost-run.pid websockify.pid; do
             if [[ -f "$RUNNER_TEMP/$pid_file" ]]; then
               pid=$(cat "$RUNNER_TEMP/$pid_file")
               if kill -0 "$pid" 2>/dev/null; then
