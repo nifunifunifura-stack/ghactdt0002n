@@ -66,7 +66,7 @@ jobs:
             -restart -agent
 
           sudo launchctl enable system/com.apple.screensharing
-          sudo launchctl kickstart -k system/com.apple.screensharing
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist
 
           for attempt in {1..15}; do
             if nc -z 127.0.0.1 5900; then
