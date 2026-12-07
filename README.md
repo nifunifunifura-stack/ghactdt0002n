@@ -36,6 +36,41 @@ Chromeワークフローでは `/config` 全体を次回の実行に引き継ぎ
 
 キャッシュはGitHub Actionsのキャッシュ保持期限・容量制限の対象です。リポジトリにアクセスできるユーザーはキャッシュ内のデータにアクセスできるため、機密データを扱う場合はプライベートリポジトリを使用してください。
 
+## macOS Desktop
+
+GitHub-hosted macOS runnerのデスクトップを、VNC/noVNCとCloudflare Quick Tunnel経由でブラウザーから利用します。
+
+### 初回設定とpush
+
+1. macOSデスクトップを利用するリポジトリの **Settings > Secrets and variables > Actions** を開き、**New repository secret** を選びます。
+2. Nameに `MACOS_VNC_PASSWORD`、Secretに空白を含まないASCII文字1〜8文字のパスワードを入力して保存します。macOSの従来型VNC認証ではパスワードが最大8文字です。
+3. [macOS Desktop workflow](./.github/workflows/macos.yml)がリポジトリのデフォルトブランチにない場合は、ローカルで追加してpushします。
+
+   ```sh
+   git add .github/workflows/macos.yml README.md
+   git commit -m "Add macOS desktop workflow"
+   git push origin <branch-name>
+   ```
+
+   `workflow_dispatch` ワークフローを起動するには、ワークフローファイルをデフォルトブランチにも反映してください。テンプレートから作成したリポジトリでは、通常このファイルは最初から含まれています。
+
+### 起動・接続
+
+1. リポジトリの **Actions** タブを開きます。
+2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
+3. 実行中の `Start Cloudflare Tunnel` ステップのログから `macOS desktop: https://...trycloudflare.com/vnc.html?...` のURLを開きます。
+4. noVNCの画面で `MACOS_VNC_PASSWORD` を入力すると接続できます。接続できない場合は、まずActionsログでワークフローが実行中か確認してください。
+
+### 停止方法と保存データ
+
+停止するときはActions画面で実行中のワークフローをキャンセルします。終了処理でVNC関連プロセスを停止し、次回実行用の状態をキャッシュへ保存します。キャンセル後の実行結果は `cancelled` と表示されます。ワークフローの制限時間は最大6時間です。
+
+ユーザー設定と `Desktop`、`Documents`、`Downloads` のデータを復元・保存します。`Library/Keychains` と `Library/Caches` は対象外のため、Keychain内の情報や一時キャッシュは引き継がれません。保存データは暗号化されず、リポジトリにアクセスできるユーザーはキャッシュ内のデータにアクセスできます。機密データを扱う場合はプライベートリポジトリを使用してください。キャッシュはGitHub Actionsの保持期限・容量制限の対象です。
+
+Cloudflare Quick TunnelのURLを知っている人はデスクトップ画面にアクセスできます。VNCパスワードはログに出力されませんが、従来型VNC認証には方式上の制約があります。URLやパスワードを公開せず、信頼できるユーザーだけがアクセスできるリポジトリで使用してください。
+
+noVNC経由の入力では日本語IMEが正常に動作しないことがあります。これはこの方式の制約であり、ワークフロー設定だけでは解消できません。
+
 ## Firefox / Ubuntu KDE の設定
 
 Firefoxは `/config` 全体を復元・保存します。Ubuntu KDEでは暗号化した `/config` 全体を保存します。いずれもユーザー設定や、`/config` 内に作成したファイル・ディレクトリが対象です。OS自体や `/config` の外に作成したデータは保存されません。
