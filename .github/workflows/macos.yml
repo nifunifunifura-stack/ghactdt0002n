@@ -62,6 +62,7 @@ jobs:
             --addr=127.0.0.1 \
             --port=6901 \
             --enable-basic-auth=true \
+            --basic-auth-user=nifura \
             --allowed-hosts=.lhr.life \
             --audio-enabled=false \
             >"$RUNNER_TEMP/voxl.log" 2>&1 &
@@ -86,7 +87,7 @@ jobs:
           fi
 
           if ! curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
-            --user ":$VOXL_PASSWORD" \
+            --user "nifura:$VOXL_PASSWORD" \
             http://127.0.0.1:6901/screenshot \
             --output "$RUNNER_TEMP/voxl-permission-check.png"; then
             echo "voxl could not capture the macOS screen. Check Screen Recording permission."
@@ -97,6 +98,8 @@ jobs:
           rm -f "$RUNNER_TEMP/voxl-permission-check.png"
 
       - name: Start localhost.run tunnel
+        env:
+          VOXL_PASSWORD: ${{ secrets.MACOS_VOXL_PASSWORD }}
         run: |
           TUNNEL_URL=""
           : > "$RUNNER_TEMP/localhost-run.log"
@@ -118,8 +121,6 @@ jobs:
               "$RUNNER_TEMP/localhost-run.log" | head -n 1)
 
             if [[ -n "$TUNNEL_URL" ]]; then
-              echo "macOS desktop: $TUNNEL_URL/"
-              echo "Enter the MACOS_VOXL_PASSWORD when prompted by the browser."
               break
             fi
 
@@ -134,6 +135,20 @@ jobs:
             cat "$RUNNER_TEMP/localhost-run.log"
             exit 1
           fi
+
+          if ! curl --fail --silent --connect-timeout 10 --max-time 30 \
+            --user "nifura:$VOXL_PASSWORD" \
+            "$TUNNEL_URL/screenshot" \
+            --output "$RUNNER_TEMP/tunnel-permission-check.png"; then
+            echo "The localhost.run tunnel did not pass voxl authentication."
+            cat "$RUNNER_TEMP/localhost-run.log"
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/tunnel-permission-check.png"
+
+          echo "Verified voxl authentication through localhost.run."
+          echo "macOS desktop: $TUNNEL_URL/"
+          echo "Enter the MACOS_VOXL_PASSWORD when prompted by the browser."
 
           tunnel_pid=$(cat "$RUNNER_TEMP/localhost-run.pid")
           voxl_pid=$(cat "$RUNNER_TEMP/voxl.pid")

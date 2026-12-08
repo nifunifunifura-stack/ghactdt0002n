@@ -59,7 +59,7 @@ GitHub-hosted macOS runnerのデスクトップを、voxlの低遅延ストリ�
 1. リポジトリの **Actions** タブを開きます。
 2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
 3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://...app.lhr.life/` のURLを開きます。`admin.localhost.run` は管理画面なので開かないでください。
-4. ブラウザーの認証画面でユーザー名は任意、パスワードは `MACOS_VOXL_PASSWORD` を入力します。画面が表示されない場合は `Start macOS Desktop` ステップのScreen Recording権限チェックを確認してください。
+4. ブラウザーの認証画面でユーザー名 `nifura`、パスワード `MACOS_VOXL_PASSWORD` を入力します。画面が表示されない場合は `Start macOS Desktop` ステップのScreen Recording権限チェックを確認してください。
 
 ### 停止方法とデータ
 
