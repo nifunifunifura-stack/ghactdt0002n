@@ -101,69 +101,80 @@ jobs:
         env:
           VOXL_PASSWORD: ${{ secrets.MACOS_VOXL_PASSWORD }}
         run: |
-          TUNNEL_URL=""
-          : > "$RUNNER_TEMP/localhost-run.log"
-          ssh -T \
-            -o BatchMode=yes \
-            -o ConnectTimeout=15 \
-            -o ExitOnForwardFailure=yes \
-            -o ServerAliveInterval=30 \
-            -o ServerAliveCountMax=3 \
-            -o StrictHostKeyChecking=yes \
-            -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
-            -R 80:127.0.0.1:6901 \
-            nokey@localhost.run \
-            >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
-
-          for i in {1..90}; do
-            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.app\.lhr\.life' \
-              "$RUNNER_TEMP/localhost-run.log" | head -n 1)
-
-            if [[ -n "$TUNNEL_URL" ]]; then
-              break
-            fi
-
-            if ! kill -0 "$(cat "$RUNNER_TEMP/localhost-run.pid")" 2>/dev/null; then
-              break
-            fi
-            sleep 2
-          done
-
-          if [[ -z "$TUNNEL_URL" ]]; then
-            echo "Could not obtain a localhost.run tunnel URL."
-            cat "$RUNNER_TEMP/localhost-run.log"
-            exit 1
-          fi
-
-          if ! curl --fail --silent --connect-timeout 10 --max-time 30 \
-            --user "nifura:$VOXL_PASSWORD" \
-            "$TUNNEL_URL/screenshot" \
-            --output "$RUNNER_TEMP/tunnel-permission-check.png"; then
-            echo "The localhost.run tunnel did not pass voxl authentication."
-            cat "$RUNNER_TEMP/localhost-run.log"
-            exit 1
-          fi
-          rm -f "$RUNNER_TEMP/tunnel-permission-check.png"
-
-          echo "Verified voxl authentication through localhost.run."
-          echo "macOS desktop: $TUNNEL_URL/"
-          echo "Enter the MACOS_VOXL_PASSWORD when prompted by the browser."
-
-          tunnel_pid=$(cat "$RUNNER_TEMP/localhost-run.pid")
           voxl_pid=$(cat "$RUNNER_TEMP/voxl.pid")
-          while kill -0 "$tunnel_pid" 2>/dev/null && kill -0 "$voxl_pid" 2>/dev/null; do
-            sleep 10
+          while kill -0 "$voxl_pid" 2>/dev/null; do
+            TUNNEL_URL=""
+            : > "$RUNNER_TEMP/localhost-run.log"
+            ssh -T \
+              -o BatchMode=yes \
+              -o ConnectTimeout=15 \
+              -o ExitOnForwardFailure=yes \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=3 \
+              -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$RUNNER_TEMP/localhost-run-known-hosts" \
+              -R 80:127.0.0.1:6901 \
+              nokey@localhost.run \
+              >"$RUNNER_TEMP/localhost-run.log" 2>&1 &
+            tunnel_pid=$!
+            echo "$tunnel_pid" > "$RUNNER_TEMP/localhost-run.pid"
+
+            for i in {1..90}; do
+              TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.app\.lhr\.life' \
+                "$RUNNER_TEMP/localhost-run.log" | head -n 1)
+
+              if [[ -n "$TUNNEL_URL" ]] || ! kill -0 "$tunnel_pid" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+
+            if [[ -z "$TUNNEL_URL" ]]; then
+              echo "localhost.run did not provide a tunnel URL."
+              cat "$RUNNER_TEMP/localhost-run.log"
+              kill -TERM "$tunnel_pid" 2>/dev/null || true
+              wait "$tunnel_pid" 2>/dev/null || true
+              sleep 5
+              continue
+            fi
+
+            if ! curl --fail --silent --connect-timeout 10 --max-time 30 \
+              --user "nifura:$VOXL_PASSWORD" \
+              "$TUNNEL_URL/stats" \
+              --output /dev/null; then
+              echo "The tunnel did not pass voxl authentication."
+              cat "$RUNNER_TEMP/localhost-run.log"
+              kill -TERM "$tunnel_pid" 2>/dev/null || true
+              wait "$tunnel_pid" 2>/dev/null || true
+              exit 1
+            fi
+
+            echo "Verified voxl authentication through localhost.run."
+            echo "LATEST macOS desktop URL: $TUNNEL_URL/"
+            echo "Browser username: nifura; password: MACOS_VOXL_PASSWORD."
+
+            while kill -0 "$tunnel_pid" 2>/dev/null; do
+              sleep 15
+              if ! curl --fail --silent --connect-timeout 10 --max-time 30 \
+                --user "nifura:$VOXL_PASSWORD" \
+                "$TUNNEL_URL/stats" \
+                --output /dev/null; then
+                echo "Tunnel health check failed; the URL is no longer available."
+                break
+              fi
+            done
+
+            kill -TERM "$tunnel_pid" 2>/dev/null || true
+            wait "$tunnel_pid" 2>/dev/null || true
+            if kill -0 "$voxl_pid" 2>/dev/null; then
+              echo "Retrying localhost.run; use only the latest URL printed below."
+              sleep 5
+            fi
           done
 
-          if ! kill -0 "$voxl_pid" 2>/dev/null; then
-            echo "voxl exited unexpectedly."
-            python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(errors="replace").replace(sys.argv[2], "[REDACTED]"))' \
-              "$RUNNER_TEMP/voxl.log" "$VOXL_PASSWORD"
-          else
-            echo "localhost.run tunnel exited unexpectedly."
-            cat "$RUNNER_TEMP/localhost-run.log"
-          fi
+          echo "voxl exited unexpectedly."
+          python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(errors="replace").replace(sys.argv[2], "[REDACTED]"))' \
+            "$RUNNER_TEMP/voxl.log" "$VOXL_PASSWORD"
           exit 1
 
       - name: Stop macOS desktop services
