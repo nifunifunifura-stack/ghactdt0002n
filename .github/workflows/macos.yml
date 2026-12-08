@@ -114,7 +114,7 @@ jobs:
           echo "$!" > "$RUNNER_TEMP/localhost-run.pid"
 
           for i in {1..90}; do
-            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.lhr\.rocks' \
+            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.app\.lhr\.life' \
               "$RUNNER_TEMP/localhost-run.log" | head -n 1)
 
             if [[ -n "$TUNNEL_URL" ]]; then

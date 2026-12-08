@@ -58,7 +58,7 @@ GitHub-hosted macOS runnerのデスクトップを、voxlの低遅延ストリ�
 
 1. リポジトリの **Actions** タブを開きます。
 2. 左側の **macOS Desktop** を選択し、**Run workflow** からデフォルトブランチを選んで実行します。
-3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://...lhr.rocks/` のURLを開きます。`admin.localhost.run` は管理画面なので開かないでください。
+3. 実行中の `Start localhost.run tunnel` ステップのログから `macOS desktop: https://...app.lhr.life/` のURLを開きます。`admin.localhost.run` は管理画面なので開かないでください。
 4. ブラウザーの認証画面でユーザー名は任意、パスワードは `MACOS_VOXL_PASSWORD` を入力します。画面が表示されない場合は `Start macOS Desktop` ステップのScreen Recording権限チェックを確認してください。
 
 ### 停止方法とデータ
@@ -89,7 +89,7 @@ Repository secretを2つ登録します。リポジトリの **Settings → Secr
 ### 起動・接続・停止
 
 1. **Actions → Windows Desktop → Run workflow** から起動します。
-2. `Start Windows desktop` のログに表示される `https://...lhr.rocks/` を開きます。URLだけでは画面に入れず、ブラウザー認証が求められます。ユーザー名は任意、パスワードは `WINDOWS_DESKTOP_PASSWORD` です。
+2. `Start Windows desktop` のログに表示される `https://...app.lhr.life/` を開きます。URLだけでは画面に入れず、ブラウザー認証が求められます。ユーザー名は任意、パスワードは `WINDOWS_DESKTOP_PASSWORD` です。
 3. voxlの画面でClipboard機能に日本語を貼り付け、入力先で `Ctrl`+`V` を押してください。Windowsの日本語IMEはこのworkflowではインストールしません。
 4. 通常停止はURL末尾に `/x`（または `/x/`）を付けて開きます。Actionsから実行をキャンセルしても停止できますが、その場合、その回の変更は保存されません。
 

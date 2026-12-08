@@ -19,7 +19,7 @@ const voxl = spawn(voxlPath, [
   `--port=${voxlPort}`,
   "--audio-enabled=false",
   "--enable-basic-auth=true",
-  "--allowed-hosts=.lhr.rocks",
+  "--allowed-hosts=.app.lhr.life",
 ], {
   env: { ...process.env, VOXL_PASSWORD: password },
   stdio: ["ignore", "pipe", "pipe"],
@@ -208,7 +208,7 @@ async function main() {
   const readTunnelOutput = (chunk) => {
     const text = chunk.toString();
     tunnelOutput = (tunnelOutput + text).slice(-8192);
-    const match = tunnelOutput.match(/https:\/\/([a-z0-9-]+\.lhr\.rocks)\b/i);
+    const match = tunnelOutput.match(/https:\/\/([a-z0-9-]+\.app\.lhr\.life)\b/i);
     if (match && !tunnelDomain) {
       tunnelDomain = match[1];
       void publishLink(tunnelDomain);
