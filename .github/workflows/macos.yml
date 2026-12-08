@@ -153,21 +153,13 @@ jobs:
             echo "LATEST macOS desktop URL: $TUNNEL_URL/"
             echo "Browser username: nifura; password: MACOS_VOXL_PASSWORD."
 
-            while kill -0 "$tunnel_pid" 2>/dev/null; do
+            while kill -0 "$tunnel_pid" 2>/dev/null && kill -0 "$voxl_pid" 2>/dev/null; do
               sleep 15
-              if ! curl --fail --silent --connect-timeout 10 --max-time 30 \
-                --user "nifura:$VOXL_PASSWORD" \
-                "$TUNNEL_URL/stats" \
-                --output /dev/null; then
-                echo "Tunnel health check failed; the URL is no longer available."
-                break
-              fi
             done
 
-            kill -TERM "$tunnel_pid" 2>/dev/null || true
             wait "$tunnel_pid" 2>/dev/null || true
             if kill -0 "$voxl_pid" 2>/dev/null; then
-              echo "Retrying localhost.run; use only the latest URL printed below."
+              echo "The SSH tunnel disconnected; reconnecting. Use the latest URL printed below."
               sleep 5
             fi
           done
